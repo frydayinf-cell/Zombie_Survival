@@ -1,0 +1,378 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Zombie Survival</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101510;overflow:hidden;font-family:Arial;touch-action:none;color:white}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;top:10px;left:10px;background:#000c;padding:10px;border:1px solid #555;border-radius:9px;font-size:14px;line-height:1.7}
+#controls{position:fixed;bottom:18px;left:15px;display:grid;grid-template-columns:55px 55px 55px;grid-template-rows:55px 55px;gap:5px}
+.btn{background:#263126dd;color:white;border:2px solid #849184;border-radius:12px;font-size:24px;touch-action:none;user-select:none}
+.btn:active{background:#607060}
+#up{grid-column:2;grid-row:1}
+#left{grid-column:1;grid-row:2}
+#down{grid-column:2;grid-row:2}
+#right{grid-column:3;grid-row:2}
+#shoot{position:fixed;right:20px;bottom:35px;width:90px;height:80px;font-size:36px;background:#702020dd;border-color:#c55}
+#message{position:fixed;top:40%;width:100%;text-align:center;font-size:30px;font-weight:bold;text-shadow:2px 2px 5px black;pointer-events:none}
+#restart{display:none;position:fixed;top:55%;left:50%;transform:translateX(-50%);padding:14px 25px;background:#345d34;color:white;border:2px solid white;border-radius:10px;font-size:18px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+❤️ Здоровье: <span id="hp">100</span><br>
+💀 Убийства: <span id="kills">0</span><br>
+🌊 Волна: <span id="wave">1</span><br>
+🔫 Оружие: <span id="weapon">Готово</span>
+</div>
+<div id="controls">
+<button class="btn" id="up">⬆️</button>
+<button class="btn" id="left">⬅️</button>
+<button class="btn" id="down">⬇️</button>
+<button class="btn" id="right">➡️</button>
+</div>
+<button class="btn" id="shoot">🔫</button>
+<div id="message"></div>
+<button id="restart">Играть снова</button>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const $=id=>document.getElementById(id);
+
+function resize(){
+canvas.width=innerWidth;
+canvas.height=innerHeight;
+}
+resize();
+addEventListener("resize",resize);
+
+const WORLD=5000;
+const ROAD_Y=1450;
+const ROAD_H=130;
+
+let keys={up:false,down:false,left:false,right:false,shoot:false};
+let player,zombies,bullets,particles;
+let kills,wave,gameOver;
+let heat=0,overheated=false,reloadUntil=0;
+let lastShot=0,lastTime=0;
+let camera={x:0,y:0};
+
+function reset(){
+player={x:2500,y:1800,hp:100,speed:3.1,r:15};
+zombies=[];
+bullets=[];
+particles=[];
+kills=0;
+wave=1;
+gameOver=false;
+heat=0;
+overheated=false;
+reloadUntil=0;
+lastShot=0;
+lastTime=0;
+$("message").textContent="";
+$("restart").style.display="none";
+for(let i=0;i<8;i++)spawnZombie();
+}
+
+function spawnZombie(){
+let angle=Math.random()*Math.PI*2;
+let distance=420+Math.random()*250;
+let special=Math.random()<0.25;
+zombies.push({
+x:player.x+Math.cos(angle)*distance,
+y:player.y+Math.sin(angle)*distance,
+r:16,
+hp:special?2:1,
+special,
+speed:special?1.15:0.85,
+attack:0,
+phase:Math.random()*10
+});
+}
+
+function button(id,key){
+let b=$(id);
+b.addEventListener("pointerdown",e=>{
+e.preventDefault();
+keys[key]=true;
+b.setPointerCapture(e.pointerId);
+});
+function release(e){
+e.preventDefault();
+keys[key]=false;
+}
+b.addEventListener("pointerup",release);
+b.addEventListener("pointercancel",release);
+b.addEventListener("lostpointercapture",()=>keys[key]=false);
+}
+
+button("up","up");
+button("down","down");
+button("left","left");
+button("right","right");
+button("shoot","shoot");
+
+let keyMap={
+ArrowUp:"up",w:"up",
+ArrowDown:"down",s:"down",
+ArrowLeft:"left",a:"left",
+ArrowRight:"right",d:"right",
+" ":"shoot"
+};
+
+addEventListener("keydown",e=>{
+let k=keyMap[e.key]||keyMap[e.key.toLowerCase()];
+if(k){e.preventDefault();keys[k]=true;}
+});
+addEventListener("keyup",e=>{
+let k=keyMap[e.key]||keyMap[e.key.toLowerCase()];
+if(k)keys[k]=false;
+});
+addEventListener("blur",()=>{
+Object.keys(keys).forEach(k=>keys[k]=false);
+});
+
+function shoot(now){
+if(!keys.shoot||now-lastShot<250||gameOver)return;
+if(overheated||now<reloadUntil)return;
+
+lastShot=now;
+
+if(Math.random()<0.25){
+$("weapon").textContent="ОСЕЧКА!";
+return;
+}
+
+let target=null;
+let best=650;
+for(let z of zombies){
+let d=Math.hypot(z.x-player.x,z.y-player.y);
+if(d<best){best=d;target=z;}
+}
+if(!target)return;
+
+let dx=target.x-player.x;
+let dy=target.y-player.y;
+let len=Math.hypot(dx,dy)||1;
+
+bullets.push({
+x:player.x,y:player.y,
+vx:dx/len*11,vy:dy/len*11,
+life:60
+});
+
+heat++;
+if(heat>=7){
+overheated=true;
+reloadUntil=now+4000;
+$("weapon").textContent="ПЕРЕЗАРЯДКА...";
+}
+}
+
+function update(now){
+if(gameOver)return;
+let dt=Math.min((now-lastTime)/16.67||1,2);
+lastTime=now;
+
+let dx=0,dy=0;
+if(keys.left)dx--;
+if(keys.right)dx++;
+if(keys.up)dy--;
+if(keys.down)dy++;
+
+let len=Math.hypot(dx,dy);
+if(len){dx/=len;dy/=len;}
+
+player.x=Math.max(20,Math.min(WORLD-20,player.x+dx*player.speed*dt));
+player.y=Math.max(20,Math.min(WORLD-20,player.y+dy*player.speed*dt));
+
+shoot(now);
+
+if(overheated&&now>=reloadUntil){
+overheated=false;
+heat=0;
+$("weapon").textContent="Готово";
+}
+
+for(let b of bullets){
+b.x+=b.vx*dt;
+b.y+=b.vy*dt;
+b.life-=dt;
+
+for(let z of zombies){
+if(z.hp>0&&Math.hypot(z.x-b.x,z.y-b.y)<z.r+5){
+z.hp--;
+b.life=0;
+particles.push({x:b.x,y:b.y,life:10});
+if(z.hp<=0){
+kills++;
+if(kills%10===0){
+wave++;
+for(let i=0;i<3;i++)spawnZombie();
+}
+}
+break;
+}
+}
+}
+bullets=bullets.filter(b=>b.life>0);
+
+for(let z of zombies){
+if(z.hp<=0)continue;
+let zx=player.x-z.x;
+let zy=player.y-z.y;
+let d=Math.hypot(zx,zy)||1;
+if(d>z.r+player.r-2){
+z.x+=zx/d*z.speed*dt;
+z.y+=zy/d*z.speed*dt;
+}else if(now-z.attack>850){
+player.hp-=8;
+z.attack=now;
+}
+}
+
+zombies=zombies.filter(z=>z.hp>0);
+while(zombies.length<8+wave*2)spawnZombie();
+
+particles.forEach(p=>p.life--);
+particles=particles.filter(p=>p.life>0);
+
+if(player.hp<=0){
+player.hp=0;
+gameOver=true;
+$("message").textContent="💀 ТЫ ПОГИБ";
+$("restart").style.display="block";
+}
+
+camera.x=Math.max(0,Math.min(WORLD-canvas.width,player.x-canvas.width/2));
+camera.y=Math.max(0,Math.min(WORLD-canvas.height,player.y-canvas.height/2));
+
+$("hp").textContent=Math.ceil(player.hp);
+$("kills").textContent=kills;
+$("wave").textContent=wave;
+}
+
+function draw(){
+ctx.clearRect(0,0,canvas.width,canvas.height);
+ctx.save();
+ctx.translate(-camera.x,-camera.y);
+
+// ВЕСЬ МИР ИМЕЕТ ПОСТОЯННЫЕ КООРДИНАТЫ
+ctx.fillStyle="#202a20";
+ctx.fillRect(0,0,WORLD,WORLD);
+
+// Трава на неподвижной карте
+ctx.strokeStyle="#293629";
+ctx.lineWidth=1;
+for(let x=Math.floor(camera.x/50)*50;x<camera.x+canvas.width+50;x+=50){
+for(let y=Math.floor(camera.y/50)*50;y<camera.y+canvas.height+50;y+=50){
+ctx.beginPath();
+ctx.moveTo(x,y);
+ctx.lineTo(x+8,y+5);
+ctx.stroke();
+}
+}
+
+// Неподвижная дорога
+ctx.fillStyle="#393b38";
+ctx.fillRect(0,ROAD_Y,WORLD,ROAD_H);
+
+// Разметка дороги
+ctx.strokeStyle="#aaa17b";
+ctx.setLineDash([30,25]);
+ctx.lineWidth=3;
+ctx.beginPath();
+ctx.moveTo(0,ROAD_Y+ROAD_H/2);
+ctx.lineTo(WORLD,ROAD_Y+ROAD_H/2);
+ctx.stroke();
+ctx.setLineDash([]);
+
+// Деревья с постоянными координатами
+for(let x=100;x<WORLD;x+=220){
+for(let y=100;y<WORLD;y+=220){
+if(y>ROAD_Y-35&&y<ROAD_Y+ROAD_H+35)continue;
+ctx.fillStyle="#344b31";
+ctx.beginPath();
+ctx.arc(x,y,23,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle="#513b25";
+ctx.fillRect(x-4,y+15,8,18);
+}
+}
+
+// Пули
+for(let b of bullets){
+ctx.fillStyle="#ffe65a";
+ctx.beginPath();
+ctx.arc(b.x,b.y,4,0,Math.PI*2);
+ctx.fill();
+}
+
+// Зомби
+for(let z of zombies){
+if(z.hp<=0)continue;
+let bob=Math.sin(performance.now()/180+z.phase)*2;
+
+ctx.fillStyle="#0008";
+ctx.beginPath();
+ctx.ellipse(z.x,z.y+15,17,8,0,0,Math.PI*2);
+ctx.fill();
+
+ctx.fillStyle=z.special?"#17351c":"#507b3e";
+ctx.beginPath();
+ctx.arc(z.x,z.y+bob,z.r,0,Math.PI*2);
+ctx.fill();
+
+ctx.fillStyle=z.special?"#531010":"#101010";
+ctx.beginPath();
+ctx.arc(z.x-6,z.y-3+bob,3,0,Math.PI*2);
+ctx.arc(z.x+6,z.y-3+bob,3,0,Math.PI*2);
+ctx.fill();
+}
+
+// Игрок
+ctx.fillStyle="#111";
+ctx.beginPath();
+ctx.arc(player.x,player.y+4,17,0,Math.PI*2);
+ctx.fill();
+
+ctx.fillStyle="#287bd1";
+ctx.beginPath();
+ctx.arc(player.x,player.y,14,0,Math.PI*2);
+ctx.fill();
+
+ctx.fillStyle="#eee";
+ctx.beginPath();
+ctx.arc(player.x+5,player.y-5,3,0,Math.PI*2);
+ctx.fill();
+
+// Эффекты попаданий
+for(let p of particles){
+ctx.fillStyle="#e4d66b";
+ctx.globalAlpha=p.life/10;
+ctx.fillRect(p.x-3,p.y-3,6,6);
+}
+ctx.globalAlpha=1;
+
+ctx.restore();
+}
+
+function loop(now){
+update(now);
+draw();
+requestAnimationFrame(loop);
+}
+
+$("restart").addEventListener("click",reset);
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
